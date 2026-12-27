@@ -37,3 +37,19 @@ For example, the command below will print the syntax highlighed JSON to console.
 ```console
 cargo run < tests/inputs/list-lambda.json
 ```
+
+## Error locations
+
+Each error keeps its own source line in `source_line` even after the input
+string is dropped. Lines and columns start at 1. Columns count Unicode
+characters, and the position at the end of the input is just after its last
+character. Use `println!("{error}")` to display the message, line and caret.
+
+For example, passing a line with two spaces followed by `@` on the second
+line of an array produces this diagnostic.
+
+```text
+Unexpected token. at 2:3
+  @
+  ^
+```
