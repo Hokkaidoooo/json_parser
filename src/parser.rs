@@ -1,7 +1,7 @@
 use std::string::String;
 
 use crate::Token::*;
-use crate::{Error, Json, Token};
+use crate::{Diagnostic, Json, Token};
 
 pub(crate) struct Parser<'a> {
     tokens: &'a [Token<'a>],
@@ -13,11 +13,11 @@ impl<'a> Parser<'a> {
         Parser { tokens, current: 0 }
     }
 
-    pub(crate) fn parse(&mut self) -> Result<Json, Error> {
+    pub(crate) fn parse(&mut self) -> Result<Json, Diagnostic> {
         self.json()
     }
 
-    fn json(&mut self) -> Result<Json, Error> {
+    fn json(&mut self) -> Result<Json, Diagnostic> {
         let token = self.advance();
         match token {
             LeftBrace { .. } => self.obj(),
@@ -37,7 +37,7 @@ impl<'a> Parser<'a> {
             Token::Null { .. } => Ok(self.null()),
             _ => {
                 let pos = token.pos();
-                Err(Error {
+                Err(Diagnostic {
                     message: "Invalid Json".to_string(),
                     pos,
                 })
@@ -45,9 +45,8 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn obj(&mut self) -> Result<Json, Error> {
+    fn obj(&mut self) -> Result<Json, Diagnostic> {
         let mut m: Vec<(String, Json)> = Vec::new();
-        let mut errors: Vec<Error> = Vec::new();
 
         if matches!(self.peek(), RightBrace { .. }) {
             self.advance();
@@ -55,10 +54,7 @@ impl<'a> Parser<'a> {
         }
 
         loop {
-            match self.member() {
-                Ok((key, val)) => m.push((key, val)),
-                Err(e) => errors.push(e),
-            };
+            m.push(self.member()?);
             if !matches!(self.peek(), Comma { .. }) {
                 break;
             }
@@ -70,15 +66,14 @@ impl<'a> Parser<'a> {
             Ok(Json::Obj(m))
         } else {
             let pos = self.peek().pos();
-            // errors???
-            Err(Error {
+            Err(Diagnostic {
                 message: "Invalid token: expected '}'".to_string(),
                 pos,
             })
         }
     }
 
-    fn arr(&mut self) -> Result<Json, Error> {
+    fn arr(&mut self) -> Result<Json, Diagnostic> {
         let mut elements: Vec<Json> = Vec::new();
         if matches!(self.peek(), RightBracket { .. }) {
             self.advance();
@@ -100,30 +95,30 @@ impl<'a> Parser<'a> {
             Ok(Json::Arr(elements))
         } else {
             let pos = self.peek().pos();
-            Err(Error {
+            Err(Diagnostic {
                 message: "Invalid token: expected ']'".to_string(),
                 pos,
             })
         }
     }
 
-    fn member(&mut self) -> Result<(String, Json), Error> {
-        let key = match &self.advance() {
+    fn member(&mut self) -> Result<(String, Json), Diagnostic> {
+        let key = match self.advance() {
             Token::String { val, .. } => val.to_string(),
-            _ => {
-                return Err(Error {
+            token => {
+                return Err(Diagnostic {
                     message: "Invalid token: expected string".to_string(),
-                    pos: self.peek().pos(),
+                    pos: token.pos(),
                 });
             }
         };
 
         let val = match self.advance() {
             Colon { .. } => self.json()?,
-            _ => {
-                return Err(Error {
+            token => {
+                return Err(Diagnostic {
                     message: "Invalid token: expected ':'".to_string(),
-                    pos: self.peek().pos(),
+                    pos: token.pos(),
                 });
             }
         };
@@ -148,10 +143,11 @@ impl<'a> Parser<'a> {
     }
 
     fn advance(&mut self) -> &Token<'_> {
+        let index = self.current;
         if !self.is_at_end() {
             self.current += 1;
         }
-        self.previous()
+        &self.tokens[index]
     }
 
     fn is_at_end(&self) -> bool {
@@ -160,9 +156,5 @@ impl<'a> Parser<'a> {
 
     fn peek(&self) -> &Token<'_> {
         &self.tokens[self.current]
-    }
-
-    fn previous(&self) -> &Token<'_> {
-        &self.tokens[self.current - 1]
     }
 }

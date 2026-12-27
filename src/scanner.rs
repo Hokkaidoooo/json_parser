@@ -1,15 +1,16 @@
 use std::{iter::Peekable, str::Chars};
 
-use crate::{Error, Pos, Token};
+use crate::{Diagnostic, Pos, Token};
 
 pub(crate) struct Scanner<'a> {
     source: &'a str,
     iter: Peekable<Chars<'a>>,
     tokens: Vec<Token<'a>>,
-    errors: Vec<Error>,
+    errors: Vec<Diagnostic>,
     start: usize,
     current: usize,
     pos: Pos,
+    start_pos: Pos,
 }
 
 impl<'a> Scanner<'a> {
@@ -22,15 +23,23 @@ impl<'a> Scanner<'a> {
             start: 0,
             current: 0,
             pos: Pos { line: 1, col: 0 },
+            start_pos: Pos { line: 1, col: 1 },
         }
     }
 
-    pub(crate) fn scan_tokens(&mut self) -> Result<&[Token<'_>], &[Error]> {
+    pub(crate) fn scan_tokens(&mut self) -> Result<&[Token<'_>], &[Diagnostic]> {
         while !self.is_at_end() {
             self.start = self.current;
+            self.start_pos = Pos {
+                line: self.pos.line,
+                col: self.pos.col + 1,
+            };
             self.scan_token();
         }
-        self.add_token(Token::Eof(self.pos));
+        self.add_token(Token::Eof(Pos {
+            line: self.pos.line,
+            col: self.pos.col + 1,
+        }));
 
         if self.errors.is_empty() {
             Ok(&self.tokens)
@@ -52,8 +61,8 @@ impl<'a> Scanner<'a> {
             ']' => self.add_token(Token::RightBracket(self.pos)),
             ':' => self.add_token(Token::Colon(self.pos)),
             ',' => self.add_token(Token::Comma(self.pos)),
-            ' ' | '\t' => {}
-            '\n' | '\r' => {
+            ' ' | '\t' | '\r' => {}
+            '\n' => {
                 self.pos.line += 1;
                 self.pos.col = 0;
             }
@@ -74,9 +83,9 @@ impl<'a> Scanner<'a> {
     }
 
     fn add_error(&mut self, message: String) {
-        let e = Error {
+        let e = Diagnostic {
             message,
-            pos: self.pos,
+            pos: self.start_pos,
         };
         self.errors.push(e);
     }
@@ -101,7 +110,7 @@ impl<'a> Scanner<'a> {
         match self.iter.next() {
             Some(c) => {
                 self.pos.col += 1;
-                self.current += 1;
+                self.current += c.len_utf8();
                 Some(c)
             }
             None => None,
@@ -132,7 +141,7 @@ impl<'a> Scanner<'a> {
                 }
                 Some('\n') | None => {
                     self.add_error("Unterminated string".to_string());
-                    break;
+                    return;
                 }
                 Some(_) => {}
             }
@@ -145,7 +154,7 @@ impl<'a> Scanner<'a> {
         self.add_token(Token::String {
             lexeme,
             val,
-            pos: self.pos,
+            pos: self.start_pos,
         });
     }
 
@@ -162,7 +171,7 @@ impl<'a> Scanner<'a> {
         self.add_token(Token::Number {
             lexeme,
             val,
-            pos: self.pos,
+            pos: self.start_pos,
         });
     }
 
@@ -190,11 +199,11 @@ impl<'a> Scanner<'a> {
             "true" | "false" => self.add_token(Token::Bool {
                 lexeme,
                 val: lexeme.parse::<bool>().unwrap(),
-                pos: self.pos,
+                pos: self.start_pos,
             }),
             "null" => self.add_token(Token::Null {
                 lexeme,
-                pos: self.pos,
+                pos: self.start_pos,
             }),
             _ => {
                 let err_message = format!("{}: {}", "Unexpected token", lexeme);

@@ -3,7 +3,7 @@ mod scanner;
 mod token;
 
 use coloring::Color;
-use std::{collections::HashMap, fmt::Display, str::FromStr};
+use std::{collections::HashMap, fmt::Display, str::FromStr, sync::Arc};
 
 use parser::Parser;
 use scanner::Scanner;
@@ -25,6 +25,50 @@ impl Display for Pos {
 pub struct Error {
     pub message: String,
     pub pos: Pos,
+    /// The line containing the error, without its line ending.
+    pub source_line: Arc<str>,
+}
+
+impl Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(f, "{} at {}", self.message, self.pos)?;
+        writeln!(f, "{}", self.source_line)?;
+        for ch in self
+            .source_line
+            .chars()
+            .take(self.pos.col.saturating_sub(1))
+        {
+            f.write_str(if ch == '\t' { "\t" } else { " " })?;
+        }
+        f.write_str("^")
+    }
+}
+
+// The scanner and parser only need positions. Copy source lines on failure
+// and share a line when several errors refer to it.
+#[derive(Debug, Clone)]
+struct Diagnostic {
+    message: String,
+    pos: Pos,
+}
+
+fn with_source(input: &str, errors: &[Diagnostic]) -> Vec<Error> {
+    let lines: Vec<_> = input.lines().collect();
+    let mut snippets = HashMap::<usize, Arc<str>>::new();
+    errors
+        .iter()
+        .map(|err| {
+            let line = err.pos.line;
+            let source_line = snippets
+                .entry(line)
+                .or_insert_with(|| Arc::from(lines.get(line - 1).copied().unwrap_or("")));
+            Error {
+                message: err.message.clone(),
+                pos: err.pos,
+                source_line: Arc::clone(source_line),
+            }
+        })
+        .collect()
 }
 
 #[derive(Debug, PartialEq)]
@@ -41,21 +85,16 @@ impl FromStr for Json {
     type Err = Vec<Error>;
 
     fn from_str(s: &str) -> Result<Self, Vec<Error>> {
-        let mut line_map: HashMap<usize, &str> = HashMap::new();
-        for line in s.lines().enumerate() {
-            line_map.insert(line.0 + 1, line.1);
-        }
-
         let mut scanner = Scanner::new(s);
         let tokens = match scanner.scan_tokens() {
             Ok(tokens) => tokens,
-            Err(errors) => return Err(errors.to_vec()),
+            Err(errors) => return Err(with_source(s, errors)),
         };
 
         let mut parser = Parser::new(tokens);
         match parser.parse() {
             Ok(json) => Ok(json),
-            Err(error) => Err(vec![error]),
+            Err(error) => Err(with_source(s, &[error])),
         }
     }
 }
